@@ -6,6 +6,7 @@ import { Spinner, EmptyState } from '@/components/ui/Feedback';
 import { Button } from '@/components/ui/Button';
 import { watchSystemTheme } from '@/stores/theme';
 import { useAuth } from '@/features/auth/useAuth';
+import { useGuestStatus } from '@/features/guest/useGuest';
 import { AppLayout } from '@/layouts/AppLayout';
 import { ChatPage } from '@/pages/ChatPage';
 import {
@@ -32,23 +33,49 @@ function FullPageSpinner() {
   );
 }
 
-function ProtectedRoutes() {
-  const { user, isLoading, isUnauthenticated } = useAuth();
+/**
+ * The application shell, for whoever is here.
+ *
+ * A visitor with no account is not turned away: if guest mode is enabled they
+ * get the same chat surface, and `AppLayout` renders its guest variant. Only
+ * when guest mode is switched off does this fall back to a sign-in redirect.
+ *
+ * This is a *client-side* convenience, not a security boundary — every response
+ * is still authorised on the server, and a guest still cannot reach an
+ * account-only route.
+ */
+function SessionRoutes() {
+  const { user, isLoading } = useAuth();
+  const guest = useGuestStatus(!isLoading && !user);
   const location = useLocation();
 
   if (isLoading) return <FullPageSpinner />;
-  if (isUnauthenticated || !user) {
-    // `state` lets the sign-in page send the user back where they were headed.
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+
+  if (!user) {
+    // Only the *first* load blocks. Gating on `isLoading` would also catch
+    // every later refetch, unmounting the whole app each time the allowance is
+    // re-read — which, combined with a refetch-on-mount, is a render loop that
+    // hammers the server from the visitor's browser.
+    if (!guest.isFetched) return <FullPageSpinner />;
+
+    // Only an explicit "guest mode is off" sends someone to sign in. If the
+    // status request merely *failed* — offline, rate limited, a blip — the chat
+    // shell is still rendered: the server is the authority and will refuse the
+    // send with a clear message. Bouncing a visitor to a login wall because one
+    // background request hiccuped is a far worse outcome than a composer that
+    // reports an error when they press send.
+    if (guest.data && !guest.data.enabled) {
+      // `state` lets the sign-in page send the user back where they were headed.
+      return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    }
   }
 
-  return <AppLayout user={user} />;
+  return <AppLayout user={user ?? null} />;
 }
 
-function AuthedChatRoute() {
+function ChatRoute() {
   const { user } = useAuth();
-  if (!user) return null;
-  return <ChatPage user={user} />;
+  return <ChatPage user={user ?? null} />;
 }
 
 function NotFoundPage() {
@@ -78,9 +105,9 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
 
-        <Route element={<ProtectedRoutes />}>
-          <Route index element={<AuthedChatRoute />} />
-          <Route path="c/:id" element={<AuthedChatRoute />} />
+        <Route element={<SessionRoutes />}>
+          <Route index element={<ChatRoute />} />
+          <Route path="c/:id" element={<ChatRoute />} />
         </Route>
 
         <Route path="*" element={<NotFoundPage />} />

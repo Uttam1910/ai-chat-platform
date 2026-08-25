@@ -21,18 +21,20 @@ interface PendingUpload {
   sizeBytes: number;
 }
 
-export function useUploadCapabilities() {
+/** Account-only: a guest cannot upload, so it is not requested for them. */
+export function useUploadCapabilities(enabled = true) {
   return useQuery({
     queryKey: queryKeys.uploadCapabilities,
     queryFn: chatApi.uploadCapabilities,
+    enabled,
     staleTime: 60 * 60_000,
   });
 }
 
-export function useAttachments(conversationId?: string) {
+export function useAttachments(conversationId?: string, enabled = true) {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [pending, setPending] = useState<PendingUpload[]>([]);
-  const { data: capabilities } = useUploadCapabilities();
+  const { data: capabilities } = useUploadCapabilities(enabled);
 
   const accept = capabilities?.types.flatMap((type) => type.extensions).join(',') ?? '';
 

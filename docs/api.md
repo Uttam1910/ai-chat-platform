@@ -22,7 +22,11 @@ provider payloads never cross the boundary — they go to the log, keyed by
 - **CSRF** — every non-`GET`/`HEAD`/`OPTIONS` request must send
   `X-CSRF-Token` matching the readable `atlas_csrf` cookie.
 - **Ownership** — a resource belonging to another user answers `404`, not `403`.
-  A `403` would confirm the id exists.
+  A `403` would confirm the id exists. Reads of a resource *by id* answer `404`
+  to an anonymous caller too, for the same reason.
+- **Principals** — chat, conversation and message routes accept either an
+  account holder or a guest. Everything else remains account-only. Ownership is
+  always derived from the server-side session, never from the request body.
 - **Pagination** — cursor-based; `meta.pageInfo = { hasMore, nextCursor }`.
 
 ## Error codes
@@ -39,6 +43,9 @@ provider payloads never cross the boundary — they go to the log, keyed by
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | File type not on the allow-list |
 | `RATE_LIMITED` | 429 | Slow down |
 | `MODEL_UNAVAILABLE` | 400 | Unknown, disabled, or unconfigured model |
+| `GUEST_LIMIT_REACHED` | 403 | Free guest allowance spent, or a capability that needs an account |
+| `GUEST_SESSION_EXPIRED` | 401 | The guest session is no longer usable |
+| `GUEST_MODE_DISABLED` | 403 | Anonymous access is switched off |
 | `CONTEXT_TOO_LARGE` | 413 | Conversation exceeds the model's window |
 | `PROVIDER_RATE_LIMITED` | 429 | Vendor throttled us — retryable |
 | `PROVIDER_TIMEOUT` | 504 | Vendor too slow — retryable |
@@ -112,11 +119,28 @@ stream opens, as an ordinary JSON error.
 
 See [streaming.md](streaming.md) for the event sequence.
 
+## Guest
+
+Open to anonymous callers by design. Every route acts on the caller's *own*
+session, derived from the cookie — never from the request body.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/guest/status` | Allowance, model and expiry. Does **not** create a session, so a crawler leaves no row behind. |
+| `POST` | `/guest/migrate` | Claims the held session for the signed-in account. Requires `{ confirm: true }`. Idempotent. |
+| `POST` | `/guest/end` | Ends the session and drops the cookie. |
+
+A guest session is minted on the first message to `/chat/stream`, after the body
+validates. See [guest-mode.md](guest-mode.md).
+
+`POST /auth/register` returns `migration` (automatic); `POST /auth/login`
+returns `pendingGuestMigration` (offered, never assumed).
+
 ## Models
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| `GET` | `/models` | Every model with `available` and, when false, `unavailableReason`. Unavailable models are shown rather than hidden, so the UI can explain. |
+| `GET` | `/models` | Every model with `available` and, when false, `unavailableReason`. Unavailable models are shown rather than hidden, so the UI can explain. A guest sees only the one model they will be served (`meta.guestRestricted`). |
 
 ## Files
 

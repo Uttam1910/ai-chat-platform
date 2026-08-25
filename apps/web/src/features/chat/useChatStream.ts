@@ -222,7 +222,12 @@ export function useChatStream() {
 
         if (error instanceof StreamStartError) {
           fail({ code: error.code, message: error.message, retryable: false, hasPartialText: false });
-          toast.error('Could not send message', error.message);
+          // The guest limit has its own conversion dialog. Adding a toast on top
+          // of it — plus an inline banner and the composer hint — would say the
+          // same thing four times, which reads as a paywall rather than an offer.
+          if (error.code !== 'GUEST_LIMIT_REACHED') {
+            toast.error('Could not send message', error.message);
+          }
           return;
         }
 

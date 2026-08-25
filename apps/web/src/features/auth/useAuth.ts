@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/query';
 import { authApi } from './auth.api';
 
@@ -13,25 +12,27 @@ import { authApi } from './auth.api';
 export function useCurrentUser() {
   return useQuery({
     queryKey: queryKeys.me,
+    // Resolves to `null` when nobody is signed in, so the query settles into a
+    // *success* state rather than a permanent error. That keeps `staleTime`
+    // meaningful and stops a remount re-triggering a fetch.
     queryFn: authApi.me,
     retry: false,
     staleTime: 5 * 60_000,
-    // A 401 is an answer, not a failure to be retried or surfaced as an error
-    // screen — it simply means "show the sign-in page".
   });
 }
 
 export function useAuth() {
-  const { data: user, isLoading, isError, error } = useCurrentUser();
-  const unauthenticated = isError && error instanceof ApiError && error.isAuthError;
+  const { data, isPending, isFetched, isError, error } = useCurrentUser();
+  const user = data ?? null;
 
   return {
-    user: user ?? null,
-    isLoading,
+    user,
+    /** True only until the first answer arrives — never during a refetch. */
+    isLoading: isPending && !isFetched,
     isAuthenticated: Boolean(user),
-    /** Distinguishes "not signed in" from "the request failed". */
-    isUnauthenticated: unauthenticated || (!isLoading && !user),
-    error: unauthenticated ? null : error,
+    /** A settled answer of "nobody". */
+    isUnauthenticated: isFetched && !user,
+    error: isError ? error : null,
   };
 }
 
@@ -40,9 +41,10 @@ export function useLogin() {
   return useMutation({
     mutationFn: ({ email, password }: { email: string; password: string }) =>
       authApi.login(email, password),
-    onSuccess: (user) => {
-      client.setQueryData(queryKeys.me, user);
-      // Anything cached for a previous user must not survive a sign-in.
+    onSuccess: (result) => {
+      client.setQueryData(queryKeys.me, result.user);
+      // Anything cached for a previous user — or for the guest session that
+      // just stopped being the identity — must not survive a sign-in.
       void client.invalidateQueries();
     },
   });
@@ -52,8 +54,8 @@ export function useRegister() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: authApi.register,
-    onSuccess: (user) => {
-      client.setQueryData(queryKeys.me, user);
+    onSuccess: (result) => {
+      client.setQueryData(queryKeys.me, result.user);
       void client.invalidateQueries();
     },
   });

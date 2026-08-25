@@ -21,7 +21,8 @@ import type { User } from '@/types/api';
  */
 
 interface AppLayoutProps {
-  user: User;
+  /** Null for an anonymous visitor; the sidebar renders its guest variant. */
+  user: User | null;
 }
 
 export function AppLayout({ user }: AppLayoutProps) {
@@ -103,8 +104,10 @@ export function AppLayout({ user }: AppLayoutProps) {
         <Outlet />
       </div>
 
-      <SearchDialog />
-      <SettingsDialog user={user} />
+      {user ? <SearchDialog /> : null}
+      {/* Settings and search are account-only, so they are not even mounted
+          for a guest — the surfaces simply do not exist for them. */}
+      {user ? <SettingsDialog user={user} /> : null}
     </div>
   );
 }

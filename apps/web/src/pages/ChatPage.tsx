@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { AlertTriangle, MessageSquareText } from 'lucide-react';
 import { MobileMenuButton } from '@/layouts/AppLayout';
 import { ModelSelector } from '@/features/chat/ModelSelector';
@@ -14,6 +14,10 @@ import { EmptyState, ErrorState } from '@/components/ui/Feedback';
 import { errorMessage, ApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { User } from '@/types/api';
+import { useGuestStatus } from '@/features/guest/useGuest';
+import { GuestUsageIndicator } from '@/features/guest/GuestUsageIndicator';
+import { GuestLimitDialog } from '@/features/guest/GuestLimitDialog';
+import { Button } from '@/components/ui/Button';
 
 /**
  * The conversation screen.
@@ -31,14 +35,42 @@ const SUGGESTIONS = [
   'Summarise the key points from an attached document.',
 ];
 
+/**
+ * Guests cannot attach files, so the document prompt is replaced rather than
+ * shown and then refused — an opening suggestion that cannot be followed is a
+ * worse first impression than one fewer suggestion.
+ */
+const GUEST_SUGGESTIONS = [
+  'Explain the tradeoffs between optimistic and pessimistic locking.',
+  'Review this SQL query for performance problems.',
+  'Draft a migration plan for moving a service to a new database.',
+  'What should I know before adding an index to a large table?',
+];
+
 interface ChatPageProps {
-  user: User;
+  /** Null for an anonymous visitor. */
+  user: User | null;
 }
+
+/** Stand-in identity for a guest's own messages. */
+const GUEST_IDENTITY: User = {
+  id: 'guest',
+  email: '',
+  name: 'You',
+  avatarColor: 'slate',
+  role: 'USER',
+  createdAt: new Date().toISOString(),
+};
 
 export function ChatPage({ user }: ChatPageProps) {
   const { id: conversationId } = useParams<{ id: string }>();
+  const location = useLocation();
+  const isGuest = user === null;
+  const identity = user ?? GUEST_IDENTITY;
 
-  const { data: settings } = useSettings();
+  const guest = useGuestStatus(isGuest);
+  const [limitDialogOpen, setLimitDialogOpen] = useState(false);
+  const { data: settings } = useSettings(!isGuest);
   const { data: models = [], isLoading: modelsLoading } = useModels();
   const conversation = useConversation(conversationId);
   const messagesQuery = useMessages(conversationId);
@@ -52,7 +84,7 @@ export function ChatPage({ user }: ChatPageProps) {
   const isStreaming = phase === 'connecting' || phase === 'streaming';
   const chat = useChatStream();
 
-  const attachments = useAttachments(conversationId);
+  const attachments = useAttachments(conversationId, !isGuest);
 
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   const resumedRef = useRef<string | null>(null);
@@ -92,6 +124,37 @@ export function ChatPage({ user }: ChatPageProps) {
     void chat.resume(conversationId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId]);
+
+  // The server is the authority on remaining allowance, so it is re-read when a
+  // generation settles rather than decremented locally.
+  //
+  // Only on an actual *transition out of* generating — refetching on mount as
+  // well would be both redundant (the query already fetches on mount) and the
+  // start of a loop, since a refetch briefly re-enters the loading state the
+  // shell gates on.
+  const previousPhase = useRef(phase);
+  useEffect(() => {
+    const wasGenerating =
+      previousPhase.current === 'connecting' || previousPhase.current === 'streaming';
+    previousPhase.current = phase;
+
+    if (!isGuest || !wasGenerating) return;
+    if (phase === 'idle' || phase === 'error') void guest.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, isGuest]);
+
+  // The conversion moment: the server refused, and said why.
+  useEffect(() => {
+    if (streamError?.code === 'GUEST_LIMIT_REACHED') setLimitDialogOpen(true);
+  }, [streamError]);
+
+  // Converting resolves the dialog's whole reason for existing. The page is not
+  // remounted when `user` flips from null to an account — it is the same
+  // element in the same position — so the flag has to be cleared explicitly, or
+  // a freshly-registered user is greeted by the limit notice they just escaped.
+  useEffect(() => {
+    if (!isGuest) setLimitDialogOpen(false);
+  }, [isGuest]);
 
   // Escape stops generation — the same key that dismisses everything else.
   useEffect(() => {
@@ -135,14 +198,34 @@ export function ChatPage({ user }: ChatPageProps) {
           </h1>
         </div>
 
-        <div className="hidden sm:block">
-          <ModelSelector
-            models={models}
-            selectedId={effectiveModelId}
-            onSelect={setSelectedModelId}
-            disabled={isStreaming || modelsLoading}
-          />
-        </div>
+        {isGuest ? (
+          <div className="flex items-center gap-1.5">
+            {guest.data?.modelName ? (
+              <span className="hidden text-[12.5px] text-tertiary sm:inline">
+                {guest.data.modelName}
+              </span>
+            ) : null}
+            <Button variant="ghost" size="sm" asChild>
+              <Link to="/login" state={{ from: location.pathname }}>
+                Sign in
+              </Link>
+            </Button>
+            <Button variant="primary" size="sm" asChild>
+              <Link to="/register" state={{ from: location.pathname }}>
+                Create account
+              </Link>
+            </Button>
+          </div>
+        ) : (
+          <div className="hidden sm:block">
+            <ModelSelector
+              models={models}
+              selectedId={effectiveModelId}
+              onSelect={setSelectedModelId}
+              disabled={isStreaming || modelsLoading}
+            />
+          </div>
+        )}
       </header>
 
       {/* Body */}
@@ -170,14 +253,16 @@ export function ChatPage({ user }: ChatPageProps) {
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4">
           <div className="w-full max-w-2xl py-10 text-center">
             <h2 className="text-[22px] font-semibold tracking-tight text-primary">
-              What are you working on?
+              {isGuest ? 'How can I help you?' : 'What are you working on?'}
             </h2>
             <p className="mt-2 text-[13.5px] text-tertiary">
-              Ask a question, paste some code, or attach a document to start.
+              {isGuest
+                ? 'Start typing — no account needed.'
+                : 'Ask a question, paste some code, or attach a document to start.'}
             </p>
 
             <ul className="mx-auto mt-7 grid max-w-xl gap-2 sm:grid-cols-2">
-              {SUGGESTIONS.map((suggestion) => (
+              {(isGuest ? GUEST_SUGGESTIONS : SUGGESTIONS).map((suggestion) => (
                 <li key={suggestion}>
                   <button
                     type="button"
@@ -200,7 +285,7 @@ export function ChatPage({ user }: ChatPageProps) {
       ) : (
         <MessageList
           messages={messages}
-          user={user}
+          user={identity}
           models={models}
           showUsage={settings?.showTokenUsage ?? true}
           onRegenerate={(messageId) =>
@@ -212,7 +297,10 @@ export function ChatPage({ user }: ChatPageProps) {
       )}
 
       {/* A stream-level failure that never became a message row. */}
-      {phase === 'error' && streamError && !streamMessageId ? (
+      {phase === 'error' &&
+      streamError &&
+      !streamMessageId &&
+      streamError.code !== 'GUEST_LIMIT_REACHED' ? (
         <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
           <div
             role="alert"
@@ -258,6 +346,15 @@ export function ChatPage({ user }: ChatPageProps) {
         onSend={send}
         onStop={() => void chat.stop()}
         isStreaming={isStreaming}
+        isGuest={isGuest}
+        footer={
+          isGuest && guest.data ? (
+            <GuestUsageIndicator
+              status={guest.data}
+              onCreateAccount={() => setLimitDialogOpen(true)}
+            />
+          ) : null
+        }
         disabled={!anyModelAvailable || attachments.isUploading}
         disabledReason={
           !anyModelAvailable
@@ -276,6 +373,12 @@ export function ChatPage({ user }: ChatPageProps) {
         onRemoveAttachment={attachments.remove}
         accept={attachments.accept}
         autoFocus={!conversationId}
+      />
+
+      <GuestLimitDialog
+        open={isGuest && limitDialogOpen}
+        onOpenChange={setLimitDialogOpen}
+        used={guest.data?.used ?? 0}
       />
     </div>
   );

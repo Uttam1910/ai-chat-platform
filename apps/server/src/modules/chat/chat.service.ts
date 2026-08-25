@@ -14,8 +14,12 @@ import {
 } from '../messages/message.serializer.js';
 import { attachToMessage } from '../files/file.service.js';
 import { recordUsage } from '../usage/usage.service.js';
-import { requireConversation, serializeConversation } from '../conversations/conversation.service.js';
+import {
+  requireConversation,
+  serializeConversation,
+} from '../conversations/conversation.service.js';
 import { buildChatContext } from './context.service.js';
+import type { MessageQuota } from './quota.js';
 import { createRun, finishRun, getRunByMessage, publish, type Run } from './run-registry.js';
 import { deriveTitleFromText, generateConversationTitle } from './title.service.js';
 
@@ -28,7 +32,10 @@ import { deriveTitleFromText, generateConversationTitle } from './title.service.
  * endpoint, regeneration, editing and continuation without duplication.
  */
 
-type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
+type Tx = Omit<
+  PrismaClient,
+  '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
+>;
 
 /** Deltas are batched before touching Postgres; a write per token would be absurd. */
 const FLUSH_INTERVAL_MS = 700;
@@ -99,6 +106,14 @@ export interface SendMessageInput {
   text: string;
   modelId?: string;
   attachmentIds?: string[];
+  /**
+   * An allowance to spend on this request. Omitted for callers with no cap.
+   * Consumed only once the request is known to be well-formed and servable, so
+   * a validation failure never costs anything.
+   */
+  quota?: MessageQuota;
+  /** Resolves the model, overriding any client-supplied id. */
+  resolveModelOverride?: () => Promise<ModelDescriptor>;
 }
 
 /**
@@ -114,7 +129,9 @@ export async function sendMessage(input: SendMessageInput): Promise<StartRunResu
     ? await requireConversation(input.userId, input.conversationId)
     : null;
 
-  const model = await resolveRequestedModel(input.modelId, existing);
+  const model = input.resolveModelOverride
+    ? await input.resolveModelOverride()
+    : await resolveRequestedModel(input.modelId, existing);
   const text = input.text.trim();
   const attachmentIds = input.attachmentIds ?? [];
 
@@ -122,53 +139,70 @@ export async function sendMessage(input: SendMessageInput): Promise<StartRunResu
     throw AppError.badRequest('Enter a message or attach a file.');
   }
 
-  const { conversation, userMessage, assistantMessage } = await prisma.$transaction(async (tx) => {
-    const target =
-      existing ??
-      (await tx.conversation.create({
+  // Everything that can refuse the request has now run: ownership, model
+  // resolution, validation. Only here does the request cost something.
+  await input.quota?.consume();
+
+  let persisted;
+  try {
+    persisted = await prisma.$transaction(async (tx) => {
+      const target =
+        existing ??
+        (await tx.conversation.create({
+          data: {
+            userId: input.userId,
+            title: text ? deriveTitleFromText(text) : 'New chat',
+            modelId: model.id,
+          },
+        }));
+
+      const sequence = await nextSequence(tx, target.id);
+
+      const user = await tx.message.create({
         data: {
-          userId: input.userId,
-          title: text ? deriveTitleFromText(text) : 'New chat',
+          conversationId: target.id,
+          role: 'USER',
+          status: 'COMPLETE',
+          sequence,
+          parts: text ? { create: [{ type: 'TEXT', position: 0, text }] } : undefined,
+        },
+        include: messageInclude,
+      });
+
+      const assistant = await tx.message.create({
+        data: {
+          conversationId: target.id,
+          role: 'ASSISTANT',
+          status: 'PENDING',
+          sequence: sequence + 1,
+          parentId: user.id,
           modelId: model.id,
         },
-      }));
+        include: messageInclude,
+      });
 
-    const sequence = await nextSequence(tx, target.id);
+      const updated = await tx.conversation.update({
+        where: { id: target.id },
+        data: {
+          modelId: model.id,
+          lastMessageAt: new Date(),
+          messageCount: { increment: 2 },
+        },
+      });
 
-    const user = await tx.message.create({
-      data: {
-        conversationId: target.id,
-        role: 'USER',
-        status: 'COMPLETE',
-        sequence,
-        parts: text ? { create: [{ type: 'TEXT', position: 0, text }] } : undefined,
-      },
-      include: messageInclude,
+      return {
+        conversation: updated,
+        userMessage: user as MessageWithRelations,
+        assistantMessage: assistant as MessageWithRelations,
+      };
     });
+  } catch (error) {
+    // The allowance was spent on a turn that was never written. Hand it back.
+    await input.quota?.refund('persistence_failed');
+    throw error;
+  }
 
-    const assistant = await tx.message.create({
-      data: {
-        conversationId: target.id,
-        role: 'ASSISTANT',
-        status: 'PENDING',
-        sequence: sequence + 1,
-        parentId: user.id,
-        modelId: model.id,
-      },
-      include: messageInclude,
-    });
-
-    const updated = await tx.conversation.update({
-      where: { id: target.id },
-      data: {
-        modelId: model.id,
-        lastMessageAt: new Date(),
-        messageCount: { increment: 2 },
-      },
-    });
-
-    return { conversation: updated, userMessage: user, assistantMessage: assistant };
-  });
+  const { conversation, userMessage, assistantMessage } = persisted;
 
   // Attachment binding re-verifies ownership of every file id.
   if (attachmentIds.length > 0) {
@@ -189,6 +223,7 @@ export async function sendMessage(input: SendMessageInput): Promise<StartRunResu
     retrievalQuery: text,
     isFirstExchange: conversation.messageCount <= 2,
     firstUserMessage: text,
+    quota: input.quota,
   });
 
   return {
@@ -209,6 +244,8 @@ export async function regenerate(input: {
   userId: string;
   messageId: string;
   modelId?: string;
+  quota?: MessageQuota;
+  resolveModelOverride?: () => Promise<ModelDescriptor>;
 }): Promise<StartRunResult> {
   const target = await requireAssistantMessage(input.userId, input.messageId);
   const conversation = await requireConversation(input.userId, target.conversationId);
@@ -217,25 +254,37 @@ export async function regenerate(input: {
     throw AppError.conflict('That message is still being generated.');
   }
 
-  const model = await resolveRequestedModel(input.modelId, conversation);
+  const model = input.resolveModelOverride
+    ? await input.resolveModelOverride()
+    : await resolveRequestedModel(input.modelId, conversation);
 
-  const reset = await prisma.$transaction(async (tx) => {
-    await tx.messagePart.deleteMany({ where: { messageId: target.id } });
-    return tx.message.update({
-      where: { id: target.id },
-      data: {
-        status: 'PENDING',
-        modelId: model.id,
-        finishReason: null,
-        errorCode: null,
-        errorMessage: null,
-        latencyMs: null,
-        inputTokens: null,
-        outputTokens: null,
-      },
-      include: messageInclude,
+  // Regenerating is a fresh call to the provider, so it costs the same as a new
+  // message. Metering it is also what stops an unlimited-free-answers loop.
+  await input.quota?.consume();
+
+  let reset;
+  try {
+    reset = await prisma.$transaction(async (tx) => {
+      await tx.messagePart.deleteMany({ where: { messageId: target.id } });
+      return tx.message.update({
+        where: { id: target.id },
+        data: {
+          status: 'PENDING',
+          modelId: model.id,
+          finishReason: null,
+          errorCode: null,
+          errorMessage: null,
+          latencyMs: null,
+          inputTokens: null,
+          outputTokens: null,
+        },
+        include: messageInclude,
+      });
     });
-  });
+  } catch (error) {
+    await input.quota?.refund('persistence_failed');
+    throw error;
+  }
 
   const previousUser = await prisma.message.findFirst({
     where: { conversationId: conversation.id, sequence: { lt: target.sequence }, role: 'USER' },
@@ -251,6 +300,7 @@ export async function regenerate(input: {
     upToSequence: target.sequence - 1,
     retrievalQuery: previousUser ? textOf(previousUser as MessageWithRelations) : '',
     isFirstExchange: false,
+    quota: input.quota,
   });
 
   return {
@@ -270,30 +320,44 @@ export async function regenerate(input: {
 export async function continueGeneration(input: {
   userId: string;
   messageId: string;
+  quota?: MessageQuota;
+  resolveModelOverride?: () => Promise<ModelDescriptor>;
 }): Promise<StartRunResult> {
   const target = await requireAssistantMessage(input.userId, input.messageId);
   const conversation = await requireConversation(input.userId, target.conversationId);
-  const model = await resolveRequestedModel(target.modelId, conversation);
+  const model = input.resolveModelOverride
+    ? await input.resolveModelOverride()
+    : await resolveRequestedModel(target.modelId, conversation);
 
-  const { assistant, updatedConversation } = await prisma.$transaction(async (tx) => {
-    const sequence = await nextSequence(tx, conversation.id);
-    const created = await tx.message.create({
-      data: {
-        conversationId: conversation.id,
-        role: 'ASSISTANT',
-        status: 'PENDING',
-        sequence,
-        parentId: target.id,
-        modelId: model.id,
-      },
-      include: messageInclude,
+  await input.quota?.consume();
+
+  let outcome;
+  try {
+    outcome = await prisma.$transaction(async (tx) => {
+      const sequence = await nextSequence(tx, conversation.id);
+      const created = await tx.message.create({
+        data: {
+          conversationId: conversation.id,
+          role: 'ASSISTANT',
+          status: 'PENDING',
+          sequence,
+          parentId: target.id,
+          modelId: model.id,
+        },
+        include: messageInclude,
+      });
+      const updated = await tx.conversation.update({
+        where: { id: conversation.id },
+        data: { lastMessageAt: new Date(), messageCount: { increment: 1 } },
+      });
+      return { assistant: created, updatedConversation: updated };
     });
-    const updated = await tx.conversation.update({
-      where: { id: conversation.id },
-      data: { lastMessageAt: new Date(), messageCount: { increment: 1 } },
-    });
-    return { assistant: created, updatedConversation: updated };
-  });
+  } catch (error) {
+    await input.quota?.refund('persistence_failed');
+    throw error;
+  }
+
+  const { assistant, updatedConversation } = outcome;
 
   const run = beginRun({
     userId: input.userId,
@@ -303,6 +367,7 @@ export async function continueGeneration(input: {
     upToSequence: target.sequence,
     retrievalQuery: '',
     isFirstExchange: false,
+    quota: input.quota,
     transientInstruction:
       'Continue your previous response from exactly where it stopped. Do not repeat any text you have already written, and do not restate the question.',
   });
@@ -326,53 +391,71 @@ export async function editAndResend(input: {
   messageId: string;
   text: string;
   modelId?: string;
+  quota?: MessageQuota;
+  resolveModelOverride?: () => Promise<ModelDescriptor>;
 }): Promise<StartRunResult> {
   const message = await prisma.message.findFirst({
-    where: { id: input.messageId, role: 'USER', conversation: { userId: input.userId, deletedAt: null } },
+    where: {
+      id: input.messageId,
+      role: 'USER',
+      conversation: { userId: input.userId, deletedAt: null },
+    },
     include: messageInclude,
   });
   if (!message) throw AppError.notFound('That message could not be found.');
 
   const conversation = await requireConversation(input.userId, message.conversationId);
-  const model = await resolveRequestedModel(input.modelId, conversation);
+  const model = input.resolveModelOverride
+    ? await input.resolveModelOverride()
+    : await resolveRequestedModel(input.modelId, conversation);
   const text = input.text.trim();
   if (!text) throw AppError.badRequest('A message cannot be empty.');
 
-  const { edited, assistant, updatedConversation } = await prisma.$transaction(async (tx) => {
-    await tx.message.deleteMany({
-      where: { conversationId: conversation.id, sequence: { gt: message.sequence } },
-    });
+  await input.quota?.consume();
 
-    await tx.messagePart.deleteMany({ where: { messageId: message.id, type: 'TEXT' } });
-    const updatedMessage = await tx.message.update({
-      where: { id: message.id },
-      data: {
-        editedAt: new Date(),
-        parts: { create: [{ type: 'TEXT', position: 0, text }] },
-      },
-      include: messageInclude,
-    });
+  let result;
+  try {
+    result = await prisma.$transaction(async (tx) => {
+      await tx.message.deleteMany({
+        where: { conversationId: conversation.id, sequence: { gt: message.sequence } },
+      });
 
-    const created = await tx.message.create({
-      data: {
-        conversationId: conversation.id,
-        role: 'ASSISTANT',
-        status: 'PENDING',
-        sequence: message.sequence + 1,
-        parentId: message.id,
-        modelId: model.id,
-      },
-      include: messageInclude,
-    });
+      await tx.messagePart.deleteMany({ where: { messageId: message.id, type: 'TEXT' } });
+      const updatedMessage = await tx.message.update({
+        where: { id: message.id },
+        data: {
+          editedAt: new Date(),
+          parts: { create: [{ type: 'TEXT', position: 0, text }] },
+        },
+        include: messageInclude,
+      });
 
-    const count = await tx.message.count({ where: { conversationId: conversation.id } });
-    const updated = await tx.conversation.update({
-      where: { id: conversation.id },
-      data: { messageCount: count, lastMessageAt: new Date(), modelId: model.id },
-    });
+      const created = await tx.message.create({
+        data: {
+          conversationId: conversation.id,
+          role: 'ASSISTANT',
+          status: 'PENDING',
+          sequence: message.sequence + 1,
+          parentId: message.id,
+          modelId: model.id,
+        },
+        include: messageInclude,
+      });
 
-    return { edited: updatedMessage, assistant: created, updatedConversation: updated };
-  });
+      const count = await tx.message.count({ where: { conversationId: conversation.id } });
+      const updated = await tx.conversation.update({
+        where: { id: conversation.id },
+        data: { messageCount: count, lastMessageAt: new Date(), modelId: model.id },
+      });
+
+      return { edited: updatedMessage, assistant: created, updatedConversation: updated };
+    });
+  } catch (error) {
+    await input.quota?.refund('persistence_failed');
+    throw error;
+  }
+
+  const { edited, assistant, updatedConversation } = result;
 
   const run = beginRun({
     userId: input.userId,
@@ -382,6 +465,7 @@ export async function editAndResend(input: {
     upToSequence: message.sequence,
     retrievalQuery: text,
     isFirstExchange: false,
+    quota: input.quota,
   });
 
   return {
@@ -406,6 +490,7 @@ interface BeginRunInput {
   isFirstExchange: boolean;
   firstUserMessage?: string;
   transientInstruction?: string;
+  quota?: MessageQuota;
 }
 
 /**
@@ -459,7 +544,10 @@ async function executeRun(run: Run, input: BeginRunInput): Promise<void> {
     }
 
     const messages: ChatMessage[] = input.transientInstruction
-      ? [...context.messages, { role: 'user', content: [{ type: 'text', text: input.transientInstruction }] }]
+      ? [
+          ...context.messages,
+          { role: 'user', content: [{ type: 'text', text: input.transientInstruction }] },
+        ]
       : context.messages;
 
     await prisma.message.update({
@@ -568,6 +656,15 @@ async function handleRunFailure(
   const latencyMs = Date.now() - startedAt;
   const hasPartialText = run.text.length > 0;
 
+  // Nothing was produced, so nothing should have been charged. This covers the
+  // cases a visitor cannot be blamed for: the provider was unreachable, refused
+  // the request, or died before the first token. A run that emitted *some* text
+  // is not refunded — the provider billed us and the reader got something they
+  // can use.
+  if (!hasPartialText && input.quota) {
+    await input.quota.refund(`no_output:${appError.code}`);
+  }
+
   // Partial output is kept. A half answer the user can read and continue from
   // is more useful than an empty bubble, and discarding it silently loses work.
   try {
@@ -665,9 +762,11 @@ function createPartWriter(messageId: string): PartWriter {
   return {
     async appendText(fullText) {
       // Serialised so two flushes cannot interleave on the same row.
-      pending = pending.then(() => maybeFlush(fullText)).catch((error) => {
-        logger.warn({ err: error, messageId }, 'streaming flush failed');
-      });
+      pending = pending
+        .then(() => maybeFlush(fullText))
+        .catch((error) => {
+          logger.warn({ err: error, messageId }, 'streaming flush failed');
+        });
       await pending;
     },
     async appendReasoning(fullReasoning) {

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Archive,
   ChevronsLeft,
@@ -18,6 +18,7 @@ import { BUCKET_ORDER, cn, shortcut, timeBucket } from '@/lib/utils';
 import { errorMessage } from '@/lib/api';
 import { useUiStore } from '@/stores/ui';
 import { useLogout } from '@/features/auth/useAuth';
+import { useGuestStatus } from '@/features/guest/useGuest';
 import type { Conversation, User } from '@/types/api';
 import { ConversationItem } from './ConversationItem';
 import {
@@ -38,20 +39,29 @@ import {
  */
 
 interface SidebarProps {
-  user: User;
+  /** Null for a guest. */
+  user: User | null;
   onNavigate?: () => void;
 }
 
 export function Sidebar({ user, onNavigate }: SidebarProps) {
+  const isGuest = user === null;
   const { id: activeId } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const [filter, setFilter] = useState<ConversationFilter>('all');
 
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
   const setSearchOpen = useUiStore((state) => state.setSearchOpen);
   const setSettingsOpen = useUiStore((state) => state.setSettingsOpen);
 
-  const { data, isLoading, isError, error, refetch } = useConversations(filter);
+  // A guest has no conversations until their first message mints a session.
+  const guest = useGuestStatus(isGuest);
+  const canListConversations = !isGuest || Boolean(guest.data?.active);
+  const { data, isLoading, isError, error, refetch } = useConversations(
+    filter,
+    canListConversations,
+  );
   const update = useUpdateConversation();
   const remove = useDeleteConversation();
   const clear = useClearConversation();
@@ -123,23 +133,25 @@ export function Sidebar({ user, onNavigate }: SidebarProps) {
           <kbd className="ml-auto text-[10.5px] font-normal text-quaternary">{shortcut('K')}</kbd>
         </Button>
 
-        <button
-          type="button"
-          onClick={() => setSearchOpen(true)}
-          className={cn(
-            'flex h-9 w-full items-center gap-2 rounded-lg px-3 text-[13px] text-tertiary',
-            'transition-colors hover:bg-surface-hover hover:text-secondary',
-          )}
-        >
-          <Search className="size-4" aria-hidden />
-          Search conversations
-          <kbd className="ml-auto text-[10.5px] text-quaternary">{shortcut('/')}</kbd>
-        </button>
+        {isGuest ? null : (
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className={cn(
+              'flex h-9 w-full items-center gap-2 rounded-lg px-3 text-[13px] text-tertiary',
+              'transition-colors hover:bg-surface-hover hover:text-secondary',
+            )}
+          >
+            <Search className="size-4" aria-hidden />
+            Search conversations
+            <kbd className="ml-auto text-[10.5px] text-quaternary">{shortcut('/')}</kbd>
+          </button>
+        )}
       </div>
 
       {/* Conversation list */}
       <nav aria-label="Conversations" className="min-h-0 flex-1 overflow-y-auto pb-2">
-        {isLoading ? (
+        {isLoading && canListConversations ? (
           <ConversationListSkeleton />
         ) : isError ? (
           <ErrorState
@@ -153,7 +165,9 @@ export function Sidebar({ user, onNavigate }: SidebarProps) {
             description={
               filter === 'archived'
                 ? 'Archived conversations will appear here.'
-                : 'Start a new chat to see it here.'
+                : isGuest
+                  ? 'Chats you start are kept for this session.'
+                  : 'Start a new chat to see it here.'
             }
           />
         ) : (
@@ -196,23 +210,46 @@ export function Sidebar({ user, onNavigate }: SidebarProps) {
         )}
       </nav>
 
-      {/* Footer: archive toggle + account */}
+      {/* Footer: account, or the conversion prompt for a guest */}
       <div className="shrink-0 border-t border-line p-2">
-        <button
-          type="button"
-          onClick={() => setFilter(filter === 'archived' ? 'all' : 'archived')}
-          aria-pressed={filter === 'archived'}
-          className={cn(
-            'mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-[12.5px] transition-colors',
-            filter === 'archived'
-              ? 'bg-surface-active text-primary'
-              : 'text-tertiary hover:bg-surface-hover hover:text-secondary',
-          )}
-        >
-          <Archive className="size-3.5" aria-hidden />
-          {filter === 'archived' ? 'Showing archived' : 'Archived'}
-        </button>
+        {isGuest ? (
+          <div className="space-y-2 p-1">
+            <p className="text-[11.5px] leading-relaxed text-quaternary">
+              Chats in this session are temporary. Create a free account to keep them.
+            </p>
+            <div className="flex gap-1.5">
+              <Button variant="primary" size="sm" className="flex-1" asChild>
+                <Link to="/register" state={{ from: location.pathname }}>
+                  Create account
+                </Link>
+              </Button>
+              <Button variant="ghost" size="sm" asChild>
+                <Link to="/login" state={{ from: location.pathname }}>
+                  Sign in
+                </Link>
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
+        {isGuest ? null : (
+          <button
+            type="button"
+            onClick={() => setFilter(filter === 'archived' ? 'all' : 'archived')}
+            aria-pressed={filter === 'archived'}
+            className={cn(
+              'mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-[12.5px] transition-colors',
+              filter === 'archived'
+                ? 'bg-surface-active text-primary'
+                : 'text-tertiary hover:bg-surface-hover hover:text-secondary',
+            )}
+          >
+            <Archive className="size-3.5" aria-hidden />
+            {filter === 'archived' ? 'Showing archived' : 'Archived'}
+          </button>
+        )}
+
+        {user ? (
         <Menu>
           <MenuTrigger asChild>
             <button
@@ -246,6 +283,7 @@ export function Sidebar({ user, onNavigate }: SidebarProps) {
             </MenuItem>
           </MenuContent>
         </Menu>
+        ) : null}
       </div>
     </div>
   );

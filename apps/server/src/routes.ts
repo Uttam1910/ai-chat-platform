@@ -11,6 +11,7 @@ import { searchRouter } from './modules/search/search.routes.js';
 import { settingsRouter } from './modules/settings/settings.routes.js';
 import { usageRouter } from './modules/usage/usage.routes.js';
 import { projectRouter } from './modules/projects/project.routes.js';
+import { guestRouter } from './modules/guest/guest.routes.js';
 import { providerRegistry } from './ai/registry.js';
 import { activeRunCount } from './modules/chat/run-registry.js';
 
@@ -45,3 +46,4 @@ apiRouter.use('/search', searchRouter);
 apiRouter.use('/settings', settingsRouter);
 apiRouter.use('/usage', usageRouter);
 apiRouter.use('/projects', projectRouter);
+apiRouter.use('/guest', guestRouter);

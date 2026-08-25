@@ -7,6 +7,8 @@ safe to put in URLs.
 ## Shape
 
 ```
+GuestSession ─── User (kind = GUEST)   anonymous visitors; see guest-mode.md
+
 User ─┬─ Session                 server-side sessions (hashed tokens)
       ├─ PasswordResetToken
       ├─ UserSettings            1:1
@@ -42,6 +44,13 @@ they own. Deleting an attachment sets the referencing `MessagePart` to null —
 the message should survive and render "file removed" rather than vanish.
 Deleting a project leaves its conversations, merely un-filed.
 
+**Guests are users.** A guest session owns a shadow `User` row with
+`kind = GUEST`, so conversations, messages, usage and every ownership check
+reuse one code path rather than a parallel hierarchy. `email` and
+`password_hash` are therefore nullable — with two CHECK constraints restating
+the invariant that used to be carried by NOT NULL, and making it structurally
+impossible for a guest row to hold credentials.
+
 **`tokensReported` is a column.** When a provider returns no usage block, the
 row records that fact instead of storing zero. An unknown count and a genuine
 zero are different, and anything built on these numbers — plans, quotas,
@@ -60,6 +69,9 @@ invoices — depends on telling them apart.
 | `document_chunks` | GIN on `search_vector` | Retrieval fallback |
 | `usage_records` | `(user_id, created_at DESC)` | Usage rollups |
 | `sessions` | `token_hash` unique | Every authenticated request |
+| `guest_sessions` | `token_hash` unique | Every guest request |
+| `guest_sessions` | `expires_at`, `migrated_at` | The cleanup sweep |
+| `users` | `kind` | Separating guests from accounts |
 
 ## Full-text search
 

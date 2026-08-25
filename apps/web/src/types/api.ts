@@ -187,6 +187,35 @@ export interface UploadCapabilities {
   types: { mimeType: string; extensions: string[]; label: string; kind: AttachmentKind }[];
 }
 
+export interface GuestStatus {
+  enabled: boolean;
+  /** True once a session exists — i.e. after the visitor's first message. */
+  active: boolean;
+  limit: number;
+  used: number;
+  remaining: number;
+  exhausted: boolean;
+  expiresAt: string | null;
+  modelId: string | null;
+  modelName: string | null;
+  maxConversations: number;
+  /** Present for a signed-in user holding a guest session. */
+  pendingMigration?: PendingMigration | null;
+}
+
+export interface PendingMigration {
+  conversations: number;
+  messages: number;
+}
+
+export interface MigrationSummary {
+  migrated: boolean;
+  alreadyMigrated: boolean;
+  conversations: number;
+  messages: number;
+  attachments?: number;
+}
+
 export interface SessionInfo {
   id: string;
   userAgent: string | null;

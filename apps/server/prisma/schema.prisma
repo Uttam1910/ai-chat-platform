@@ -23,6 +23,15 @@ datasource db {
 // Identity
 // ---------------------------------------------------------------------------
 
+/// Distinguishes a real account from the ephemeral shadow record that backs an
+/// anonymous visitor. Guests are stored as users so that conversations,
+/// messages, usage and every ownership check reuse one code path — but a guest
+/// is never an authenticated principal (see middleware/principal.ts).
+enum UserKind {
+  REGISTERED
+  GUEST
+}
+
 enum UserRole {
   USER
   ADMIN
@@ -35,8 +44,13 @@ enum UserStatus {
 
 model User {
   id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  email        String     @unique
-  passwordHash String     @map("password_hash")
+  /// Null for guests. Postgres allows many NULLs under a unique index, so a
+  /// guest can never collide with — or be found by — an email lookup.
+  email        String?    @unique
+  /// Null for guests: there is no password to verify, so no way to sign in as
+  /// one. Sign-in paths additionally filter on `kind`.
+  passwordHash String?    @map("password_hash")
+  kind         UserKind   @default(REGISTERED)
   name         String
   avatarColor  String     @default("indigo") @map("avatar_color")
   role         UserRole   @default(USER)
@@ -52,8 +66,10 @@ model User {
   conversations Conversation[]
   attachments   Attachment[]
   usageRecords  UsageRecord[]
+  guestSession  GuestSession?
 
   @@index([status])
+  @@index([kind])
   @@map("users")
 }
 
@@ -89,6 +105,48 @@ model PasswordResetToken {
 
   @@index([userId])
   @@map("password_reset_tokens")
+}
+
+/// An anonymous visitor's session.
+///
+/// Like `Session`, only a SHA-256 hash of the opaque cookie token is stored, so
+/// the identity cannot be forged and a database dump cannot be replayed. The
+/// session owns a shadow `User` row (`kind = GUEST`) which is what every
+/// conversation and message actually hangs off — that reuse is deliberate: a
+/// parallel ownership system is exactly where cross-tenant bugs live.
+model GuestSession {
+  id        String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tokenHash String @unique @map("token_hash")
+
+  /// The shadow user. Nullable so the row can outlive it: after migration the
+  /// shadow user is deleted, but the session must remain to make a repeated
+  /// migration a no-op rather than a second migration.
+  userId String? @unique @map("user_id") @db.Uuid
+
+  /// Authoritative count of accepted messages. Incremented atomically under a
+  /// conditional UPDATE, so concurrent tabs cannot race past the limit.
+  messageCount Int @default(0) @map("message_count")
+
+  expiresAt  DateTime  @map("expires_at")
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at")
+  revokedAt  DateTime? @map("revoked_at")
+
+  /// Set once, when the session's data is claimed by a real account. Its
+  /// presence is what makes migration idempotent.
+  migratedAt     DateTime? @map("migrated_at")
+  migratedToUser String?   @map("migrated_to_user_id") @db.Uuid
+
+  userAgent String? @map("user_agent")
+  ipAddress String? @map("ip_address")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([expiresAt])
+  @@index([migratedAt])
+  @@map("guest_sessions")
 }
 
 enum ThemePreference {

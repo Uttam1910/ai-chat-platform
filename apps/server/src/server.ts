@@ -6,6 +6,7 @@ import { syncModelCatalog } from './ai/services/model-catalog.service.js';
 import { providerRegistry } from './ai/registry.js';
 import { ensureStorageReady } from './storage/storage.js';
 import { pruneExpiredSessions } from './modules/auth/session.service.js';
+import { pruneGuestSessions } from './modules/guest/guest.service.js';
 import { abortAllRuns, activeRunCount } from './modules/chat/run-registry.js';
 
 /**
@@ -47,6 +48,13 @@ async function main(): Promise<void> {
   const prune = setInterval(() => {
     void pruneExpiredSessions().catch((error) =>
       logger.warn({ err: error }, 'session prune failed'),
+    );
+    // Guest data is temporary by definition. Deleting the shadow user cascades
+    // to its conversations, messages and usage, so one pass disposes of
+    // everything a departed visitor left behind. Written as a plain function
+    // with no request context so it can move to a worker unchanged.
+    void pruneGuestSessions().catch((error) =>
+      logger.warn({ err: error }, 'guest prune failed'),
     );
   }, SESSION_PRUNE_INTERVAL_MS);
   prune.unref();

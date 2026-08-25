@@ -18,8 +18,9 @@ describe('authentication', () => {
     expect(JSON.stringify(response.body)).not.toContain('password');
 
     const stored = await prisma.user.findUniqueOrThrow({ where: { email: 'new.user@atlas.test' } });
+    expect(stored.kind).toBe('REGISTERED');
     expect(stored.passwordHash).not.toContain('a-very-long-test-password');
-    expect(stored.passwordHash.startsWith('scrypt$')).toBe(true);
+    expect(stored.passwordHash?.startsWith('scrypt$')).toBe(true);
 
     // Registration signs the user in.
     await client.agent.get('/api/auth/me').expect(200);

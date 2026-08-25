@@ -14,8 +14,32 @@ touches user data: read, list, update, delete, export, search, post-into,
 regenerate, continue, edit, file download, file attach, and project assignment.
 Each is a distinct code path, and it only takes one that forgot the filter.
 
+## Guests
+
+Guest mode widened *which callers* chat routes accept. It did not widen what any
+of them can reach.
+
+- A guest is never an authenticated principal: `req.user` stays empty, so
+  `requireAuth` rejects them on every account-only route exactly as before.
+- Guest conversations hang off a shadow `User` row, so they pass through the
+  **same** ownership gate as everyone else — one implementation, not two.
+- Guest identity is an opaque token in an HttpOnly cookie, stored hashed. It
+  cannot be forged, guessed, or edited client-side.
+- Two CHECK constraints make it impossible for a guest row to hold credentials,
+  so no guest can ever become sign-in-able.
+- The message limit is a server-side counter spent by a conditional UPDATE, so
+  it is race-free and cannot be bypassed from the browser.
+- Cleanup deletes only rows guarded on `kind = 'GUEST'`.
+
+`tests/integration/guest-isolation.test.ts` asserts guest→guest, guest→account
+and account→guest isolation across every route that touches user data.
+Full design: [guest-mode.md](guest-mode.md).
+
 ## Authentication
 
+- **Sign-in paths filter on `kind`** as well as relying on the CHECK
+  constraints and a NULL email, so a guest row can never be resolved by a
+  credential lookup.
 - **Passwords** are hashed with **scrypt** (N=2¹⁵, r=8, p=1) from Node's
   standard library — memory-hard, no native build step. Parameters and salt are
   stored alongside the digest, so the cost can be raised later without

@@ -30,6 +30,12 @@ export interface PublicUser {
 }
 
 export function toPublicUser(user: User): PublicUser {
+  if (user.kind !== 'REGISTERED' || !user.email) {
+    // Serialising a guest as an account holder would mean a guest identity had
+    // leaked into an authenticated response. Fail loudly rather than emit it.
+    throw AppError.internal('Cannot serialise a non-registered user as an account.');
+  }
+
   return {
     id: user.id,
     email: user.email,
@@ -59,6 +65,7 @@ export async function register(input: RegisterInput, req: Request) {
       data: {
         email: input.email,
         name: input.name,
+        kind: 'REGISTERED',
         passwordHash,
         lastLoginAt: new Date(),
       },
@@ -79,9 +86,14 @@ export async function register(input: RegisterInput, req: Request) {
  * dummy hash, so response timing does not reveal whether an email is registered.
  */
 export async function login(input: LoginInput, req: Request) {
-  const user = await prisma.user.findUnique({ where: { email: input.email } });
+  // `kind` is in the filter as well as the CHECK constraint: a guest has a NULL
+  // email so could never match anyway, but sign-in is not the place to rely on
+  // a single layer.
+  const user = await prisma.user.findFirst({
+    where: { email: input.email, kind: 'REGISTERED' },
+  });
 
-  if (!user) {
+  if (!user?.passwordHash) {
     // Pay the same KDF cost as a real check so response timing does not reveal
     // whether an address is registered.
     await verifyPassword(input.password, await getDummyHash());
@@ -107,6 +119,9 @@ export async function login(input: LoginInput, req: Request) {
 
 
 export async function changePassword(user: User, currentPassword: string, newPassword: string) {
+  if (!user.passwordHash) {
+    throw new AppError('UNAUTHORIZED', 'This account cannot change its password.');
+  }
   const valid = await verifyPassword(currentPassword, user.passwordHash);
   if (!valid) {
     throw new AppError('UNAUTHORIZED', 'Your current password is incorrect.');
@@ -129,7 +144,7 @@ export async function changePassword(user: User, currentPassword: string, newPas
  * transport is configured — see docs/auth.md.
  */
 export async function requestPasswordReset(email: string): Promise<{ resetUrl?: string }> {
-  const user = await prisma.user.findUnique({ where: { email } });
+  const user = await prisma.user.findFirst({ where: { email, kind: 'REGISTERED' } });
   if (!user || user.status !== 'ACTIVE') return {};
 
   const token = generateToken(32);

@@ -83,6 +83,20 @@ const schema = z.object({
   EMBEDDING_PROVIDER: z.enum(['openai', 'none']).default('openai'),
   EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
 
+  // --- Guest mode --------------------------------------------------------
+  GUEST_MODE_ENABLED: booleanish.default(true),
+  /// Accepted messages allowed before an account is required.
+  GUEST_MESSAGE_LIMIT: z.coerce.number().int().positive().max(1000).default(10),
+  GUEST_SESSION_TTL_HOURS: z.coerce.number().int().positive().max(24 * 30).default(24),
+  /// How long a spent or expired guest session (and its data) is retained
+  /// before the cleanup pass removes it.
+  GUEST_RETENTION_HOURS: z.coerce.number().int().positive().max(24 * 90).default(72),
+  /// Caps the number of temporary conversations one visitor can create.
+  GUEST_MAX_CONVERSATIONS: z.coerce.number().int().positive().max(100).default(5),
+  /// Pins guests to one model. Unset means "the server default model".
+  /// A guest never chooses their own model — see guest.service.ts.
+  GUEST_MODEL_ID: optionalKey,
+
   SESSION_TTL_DAYS: z.coerce.number().int().positive().max(365).default(30),
   COOKIE_SECURE: booleanish.default(false),
   COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
@@ -95,6 +109,12 @@ const schema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
   CHAT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(40),
+  /// Guests get a tighter budget than signed-in users: an anonymous caller is
+  /// cheaper to create and therefore cheaper to abuse.
+  GUEST_CHAT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(15),
+  /// Caps how fast one address can mint new guest sessions, which is the
+  /// obvious way to try to farm free messages.
+  GUEST_SESSION_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
@@ -132,6 +152,8 @@ export const env = {
     ? raw.UPLOAD_DIR
     : path.resolve(process.cwd(), raw.UPLOAD_DIR),
   sessionTtlMs: raw.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
+  guestSessionTtlMs: raw.GUEST_SESSION_TTL_HOURS * 60 * 60 * 1000,
+  guestRetentionMs: raw.GUEST_RETENTION_HOURS * 60 * 60 * 1000,
   envFilePath: envPath,
   envFilePaths: loadedEnvFiles,
 } as const;

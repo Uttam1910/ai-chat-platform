@@ -2,7 +2,9 @@ import type { Request, Response } from 'express';
 import type { z } from 'zod';
 import { AppError } from '../../lib/errors.js';
 import { sendData } from '../../lib/http.js';
-import { currentUser } from '../../middleware/auth.js';
+import { currentPrincipal } from '../../middleware/principal.js';
+import { quotaFor } from '../guest/guest.quota.js';
+import { assertGuestCanCreateConversation, resolveGuestModel } from '../guest/guest.service.js';
 import * as service from './chat.service.js';
 import { openSseStream } from './sse.js';
 import { cancelRun, getRun, subscribe, type Run, type RunEvent } from './run-registry.js';
@@ -80,46 +82,68 @@ function attach(stream: ReturnType<typeof openSseStream>, run: Run): void {
 }
 
 export async function stream(req: Request, res: Response): Promise<void> {
-  const user = currentUser(req);
+  const principal = currentPrincipal(req);
   const input = req.body as z.infer<typeof sendMessageBody>;
 
+  if (principal.isGuest) {
+    if (input.attachmentIds?.length) {
+      throw new AppError('GUEST_LIMIT_REACHED', 'Create a free account to attach files.');
+    }
+    // Cap the number of temporary conversations one visitor accumulates.
+    if (!input.conversationId) {
+      await assertGuestCanCreateConversation(principal.userId);
+    }
+  }
+
   const result = await service.sendMessage({
-    userId: user.id,
+    userId: principal.userId,
     conversationId: input.conversationId,
     text: input.message,
-    modelId: input.modelId,
-    attachmentIds: input.attachmentIds,
+    // A guest's `modelId` is ignored entirely — the server picks it.
+    modelId: principal.isGuest ? undefined : input.modelId,
+    attachmentIds: principal.isGuest ? undefined : input.attachmentIds,
+    quota: quotaFor(principal),
+    resolveModelOverride: principal.isGuest ? resolveGuestModel : undefined,
   });
 
   pipeRunToResponse(req, res, result);
 }
 
 export async function regenerate(req: Request, res: Response): Promise<void> {
-  const user = currentUser(req);
+  const principal = currentPrincipal(req);
   const input = req.body as z.infer<typeof regenerateBody>;
   const result = await service.regenerate({
-    userId: user.id,
+    userId: principal.userId,
     messageId: input.messageId,
-    modelId: input.modelId,
+    modelId: principal.isGuest ? undefined : input.modelId,
+    quota: quotaFor(principal),
+    resolveModelOverride: principal.isGuest ? resolveGuestModel : undefined,
   });
   pipeRunToResponse(req, res, result);
 }
 
 export async function continueResponse(req: Request, res: Response): Promise<void> {
-  const user = currentUser(req);
+  const principal = currentPrincipal(req);
   const input = req.body as z.infer<typeof continueBody>;
-  const result = await service.continueGeneration({ userId: user.id, messageId: input.messageId });
+  const result = await service.continueGeneration({
+    userId: principal.userId,
+    messageId: input.messageId,
+    quota: quotaFor(principal),
+    resolveModelOverride: principal.isGuest ? resolveGuestModel : undefined,
+  });
   pipeRunToResponse(req, res, result);
 }
 
 export async function edit(req: Request, res: Response): Promise<void> {
-  const user = currentUser(req);
+  const principal = currentPrincipal(req);
   const input = req.body as z.infer<typeof editBody>;
   const result = await service.editAndResend({
-    userId: user.id,
+    userId: principal.userId,
     messageId: input.messageId,
     text: input.message,
-    modelId: input.modelId,
+    modelId: principal.isGuest ? undefined : input.modelId,
+    quota: quotaFor(principal),
+    resolveModelOverride: principal.isGuest ? resolveGuestModel : undefined,
   });
   pipeRunToResponse(req, res, result);
 }
@@ -131,13 +155,13 @@ export async function edit(req: Request, res: Response): Promise<void> {
  * deltas continue. This is a GET so it also works with `EventSource`.
  */
 export async function attachToRun(req: Request, res: Response): Promise<void> {
-  const user = currentUser(req);
+  const principal = currentPrincipal(req);
   const run = getRun(req.params.runId);
 
   if (!run) {
     throw AppError.notFound('That response is no longer streaming. Reload the conversation to see it.');
   }
-  await service.requireRunOwnership(user.id, run);
+  await service.requireRunOwnership(principal.userId, run);
 
   const stream = openSseStream(req, res);
   stream.send('start', { runId: run.id, messageId: run.messageId, resumed: true });
@@ -146,7 +170,7 @@ export async function attachToRun(req: Request, res: Response): Promise<void> {
 
 /** Explicit "stop generating". */
 export async function cancel(req: Request, res: Response): Promise<void> {
-  const user = currentUser(req);
+  const principal = currentPrincipal(req);
   const run = getRun(req.params.runId);
 
   if (!run) {
@@ -154,7 +178,7 @@ export async function cancel(req: Request, res: Response): Promise<void> {
     sendData(res, { cancelled: false, reason: 'not_running' });
     return;
   }
-  await service.requireRunOwnership(user.id, run);
+  await service.requireRunOwnership(principal.userId, run);
 
   sendData(res, { cancelled: cancelRun(run) });
 }

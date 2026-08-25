@@ -7,10 +7,16 @@ import { conversationApi } from './conversation.api';
 
 export type ConversationFilter = 'all' | 'pinned' | 'archived';
 
-export function useConversations(filter: ConversationFilter = 'all') {
+/**
+ * `enabled` exists for the guest landing page: a visitor with no session yet
+ * owns nothing, so asking would earn a 401 and show a "could not load" error
+ * where the honest answer is "you have none yet".
+ */
+export function useConversations(filter: ConversationFilter = 'all', enabled = true) {
   return useQuery({
     queryKey: queryKeys.conversations(filter),
     queryFn: () => conversationApi.list(filter),
+    enabled,
   });
 }
 

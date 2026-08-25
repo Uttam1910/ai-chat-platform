@@ -192,6 +192,51 @@ describe('Composer', () => {
     expect(onAttach).toHaveBeenCalledWith([file]);
   });
 
+  describe('in guest mode', () => {
+    it('hides the attachment button and the model picker', () => {
+      setup({ isGuest: true });
+
+      // Neither is available to a guest, and an affordance that always fails is
+      // worse than no affordance.
+      expect(screen.queryByRole('button', { name: /attach files/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /current model/i })).not.toBeInTheDocument();
+
+      // Sending still works — that is the whole point.
+      expect(screen.getByLabelText('Message')).toBeEnabled();
+    });
+
+    it('does not offer a drop zone', async () => {
+      const { onAttach, container } = setup({ isGuest: true });
+      const { fireEvent } = await import('@testing-library/react');
+
+      const dropZone = container.firstElementChild as HTMLElement;
+      const dataTransfer = { files: [new File(['x'], 'a.txt')], types: ['Files'] };
+
+      fireEvent.dragEnter(dropZone, { dataTransfer });
+      expect(screen.queryByText('Drop files to attach')).not.toBeInTheDocument();
+
+      fireEvent.drop(dropZone, { dataTransfer });
+      expect(onAttach).not.toHaveBeenCalled();
+    });
+
+    it('renders the usage footer beneath the composer', () => {
+      setup({ isGuest: true, footer: <p>7 free messages remaining</p> });
+      expect(screen.getByText('7 free messages remaining')).toBeInTheDocument();
+      // The standard hint is still there; the footer sits with it, not over it.
+      expect(screen.getByText(/Enter to send/)).toBeInTheDocument();
+    });
+
+    it('still sends normally', async () => {
+      const user = userEvent.setup();
+      const { onSend } = setup({ isGuest: true });
+
+      await user.type(screen.getByLabelText('Message'), 'guest question');
+      await user.keyboard('{Enter}');
+
+      expect(onSend).toHaveBeenCalledWith('guest question');
+    });
+  });
+
   it('describes the send shortcut for the current setting', () => {
     const { rerender } = setup({ sendOnEnter: true });
     expect(screen.getByText(/Enter to send/)).toBeInTheDocument();

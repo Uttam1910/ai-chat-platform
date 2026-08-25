@@ -10,6 +10,7 @@ import { apiRouter } from './routes.js';
 import { httpLogger, requestId } from './middleware/request-context.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 import { loadSession } from './middleware/auth.js';
+import { loadGuest } from './middleware/principal.js';
 import { issueCsrfToken, requireCsrf } from './middleware/csrf.js';
 import { apiRateLimit } from './middleware/rate-limit.js';
 
@@ -74,6 +75,10 @@ export function createApp(): Express {
 
   app.use(issueCsrfToken);
   app.use(loadSession);
+  // Runs after `loadSession` so an authenticated user always wins: a guest
+  // cookie held by a signed-in visitor is read (to offer migration) but is
+  // never used as an identity.
+  app.use(loadGuest);
 
   app.use('/api', apiRateLimit, requireCsrf, apiRouter);
 

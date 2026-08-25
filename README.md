@@ -37,6 +37,11 @@ npm run dev
 - API: <http://localhost:4300>
 - Seeded account: `dev@atlas.local` / `atlas-dev-password`
 
+**No account needed.** Guest mode is on by default: open the app and start
+typing. After `GUEST_MESSAGE_LIMIT` messages you are invited to create an
+account, and the conversation you were in the middle of moves with you. See
+[docs/guest-mode.md](docs/guest-mode.md).
+
 **Without a provider key** the app still runs end to end: a clearly-labelled
 *Local echo* provider streams a deterministic reply so the whole pipeline —
 streaming, cancellation, persistence, usage — can be exercised offline. It is
@@ -124,6 +129,7 @@ docs/                architecture notes
 | Document | Covers |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Layering, the AI abstraction, extension points |
+| [docs/guest-mode.md](docs/guest-mode.md) | Anonymous chat, the message limit, and conversion |
 | [docs/api.md](docs/api.md) | Every endpoint, request and response shape |
 | [docs/streaming.md](docs/streaming.md) | The streaming lifecycle and its failure modes |
 | [docs/database.md](docs/database.md) | Schema, indexes, migration practices |
@@ -146,6 +152,8 @@ annotated list. The essentials:
 | `ANTHROPIC_API_KEY` | no | Enables the Claude models |
 | `OPENAI_API_KEY` | no | Enables the GPT models and embeddings |
 | `ENABLE_DEV_PROVIDER` | no | Offline provider; ignored in production |
+| `GUEST_MODE_ENABLED` | no | Anonymous chat (default on) |
+| `GUEST_MESSAGE_LIMIT` | no | Free messages before an account is required (default 10) |
 
 No secret is ever sent to the browser. `GET /api/models` reports only *whether*
 a provider is configured, never the credential.

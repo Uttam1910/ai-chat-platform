@@ -1,11 +1,14 @@
-import { useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { useRef, useState } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/Field';
 import { toast } from '@/components/ui/toast-store';
 import { ApiError, errorMessage } from '@/lib/api';
 import { authApi } from '@/features/auth/auth.api';
 import { useAuth, useLogin, useRegister } from '@/features/auth/useAuth';
+import { useGuestStatus } from '@/features/guest/useGuest';
+import { MigrationPrompt } from '@/features/guest/MigrationPrompt';
+import type { PendingMigration } from '@/types/api';
 
 /**
  * Sign in, sign up and password reset.
@@ -52,12 +55,31 @@ export function LoginPage() {
   const { isAuthenticated, isLoading } = useAuth();
   const login = useLogin();
   const navigate = useNavigate();
+  const location = useLocation();
+  const returnTo = (location.state as { from?: string } | null)?.from;
+  const guest = useGuestStatus(!isAuthenticated);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingMigration | null>(null);
+  const destination = useRef<string | null>(null);
+  /**
+   * Mirrors `pending` synchronously.
+   *
+   * Signing in populates the session cache, which re-renders this component
+   * before the state update that opens the migration prompt has been applied.
+   * Without a synchronous marker the redirect below wins the race and the
+   * question is never asked — the guest conversation would be silently
+   * abandoned, which is precisely the outcome the prompt exists to prevent.
+   */
+  const migrationPending = useRef(false);
 
   if (isLoading) return null;
-  if (isAuthenticated) return <Navigate to="/" replace />;
+  // Held back while the migration prompt is open: navigating away first would
+  // unmount the question before it could be answered.
+  if (isAuthenticated && !pending && !migrationPending.current) {
+    return <Navigate to={destination.current ?? '/'} replace />;
+  }
 
   const fieldErrors = login.error instanceof ApiError ? login.error.fieldErrors() : {};
 
@@ -82,7 +104,16 @@ export function LoginPage() {
           login.mutate(
             { email, password },
             {
-              onSuccess: () => navigate('/', { replace: true }),
+              onSuccess: (result) => {
+                if (result.pendingGuestMigration) {
+                  // Ask before taking it: this machine may not be theirs.
+                  migrationPending.current = true;
+                  setPending(result.pendingGuestMigration);
+                  return;
+                }
+                destination.current = '/';
+                navigate('/', { replace: true });
+              },
               onError: (error) => {
                 // A credential failure is not a field error — it belongs above
                 // the form, not under one input.
@@ -133,6 +164,26 @@ export function LoginPage() {
           Sign in
         </Button>
       </form>
+
+      {guest.data?.active && guest.data.used > 0 ? (
+        <p className="mt-4 text-center text-[12px] leading-relaxed text-tertiary">
+          You have a conversation from this session. We&apos;ll ask whether to save it after you
+          sign in.
+        </p>
+      ) : null}
+
+      <MigrationPrompt
+        pending={pending}
+        onDismiss={(migrated) => {
+          // Only return them to the conversation if it is now theirs. After a
+          // decline it still belongs to the guest session, so that URL would
+          // (correctly) read as not found.
+          destination.current = migrated && returnTo ? returnTo : '/';
+          migrationPending.current = false;
+          setPending(null);
+          navigate(destination.current, { replace: true });
+        }}
+      />
     </AuthShell>
   );
 }
@@ -141,13 +192,27 @@ export function RegisterPage() {
   const { isAuthenticated, isLoading } = useAuth();
   const register = useRegister();
   const navigate = useNavigate();
+  const location = useLocation();
+  const guest = useGuestStatus(!isAuthenticated);
+  const returnTo = (location.state as { from?: string } | null)?.from;
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
+  /**
+   * Where to land once signed in.
+   *
+   * Held in a ref and consulted by the `isAuthenticated` guard below, because
+   * that guard re-renders the instant the session cache is populated — before
+   * the success handler's own `navigate` can take effect. Without it the
+   * visitor is dropped on a blank new chat instead of the conversation they
+   * were just promised.
+   */
+  const destination = useRef<string | null>(null);
+
   if (isLoading) return null;
-  if (isAuthenticated) return <Navigate to="/" replace />;
+  if (isAuthenticated) return <Navigate to={destination.current ?? '/'} replace />;
 
   const fieldErrors = register.error instanceof ApiError ? register.error.fieldErrors() : {};
 
@@ -172,7 +237,21 @@ export function RegisterPage() {
           register.mutate(
             { name, email, password },
             {
-              onSuccess: () => navigate('/', { replace: true }),
+              onSuccess: (result) => {
+                const migrated = Boolean(result.migration?.migrated);
+                if (migrated) {
+                  const count = result.migration!.conversations;
+                  toast.success(
+                    'Your conversation was saved',
+                    `${count} ${count === 1 ? 'conversation is' : 'conversations are'} now in your account.`,
+                  );
+                }
+                // Migration keeps the conversation's id, so the URL they were
+                // on still resolves — they land back in the conversation they
+                // were promised, not on a blank new chat.
+                destination.current = migrated && returnTo ? returnTo : '/';
+                navigate(destination.current, { replace: true });
+              },
               onError: (error) => {
                 if (error instanceof ApiError && error.code === 'CONFLICT') setFormError(error.message);
                 else if (!(error instanceof ApiError && error.code === 'VALIDATION_ERROR')) {
@@ -223,6 +302,12 @@ export function RegisterPage() {
           Create account
         </Button>
       </form>
+
+      {guest.data?.active && guest.data.used > 0 ? (
+        <p className="mt-4 text-center text-[12px] leading-relaxed text-tertiary">
+          Your current conversation will move to your new account.
+        </p>
+      ) : null}
     </AuthShell>
   );
 }

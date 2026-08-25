@@ -17,6 +17,9 @@ export type ErrorCode =
   | 'PAYLOAD_TOO_LARGE'
   | 'UNSUPPORTED_MEDIA_TYPE'
   | 'RATE_LIMITED'
+  | 'GUEST_LIMIT_REACHED'
+  | 'GUEST_SESSION_EXPIRED'
+  | 'GUEST_MODE_DISABLED'
   | 'PROVIDER_UNAVAILABLE'
   | 'PROVIDER_ERROR'
   | 'PROVIDER_RATE_LIMITED'
@@ -37,6 +40,12 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   PAYLOAD_TOO_LARGE: 413,
   UNSUPPORTED_MEDIA_TYPE: 415,
   RATE_LIMITED: 429,
+  // 403 rather than 402: nothing is being charged, the caller simply needs to
+  // become someone. The client keys its conversion dialog off the code, not
+  // the status.
+  GUEST_LIMIT_REACHED: 403,
+  GUEST_SESSION_EXPIRED: 401,
+  GUEST_MODE_DISABLED: 403,
   PROVIDER_UNAVAILABLE: 503,
   PROVIDER_ERROR: 502,
   PROVIDER_RATE_LIMITED: 429,

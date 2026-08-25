@@ -7,10 +7,12 @@ import { useThemeStore } from '@/stores/theme';
 import { chatApi } from '@/features/chat/chat.api';
 import type { Settings } from '@/types/api';
 
-export function useSettings() {
+/** Settings are account-only; a guest must not request them and get a 401. */
+export function useSettings(enabled = true) {
   return useQuery({
     queryKey: queryKeys.settings,
     queryFn: chatApi.settings,
+    enabled,
     staleTime: 5 * 60_000,
   });
 }

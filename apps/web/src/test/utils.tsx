@@ -3,7 +3,7 @@ import { render, type RenderOptions } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/Tooltip';
-import type { Attachment, Message, Model, User } from '@/types/api';
+import type { Attachment, GuestStatus, Message, Model, User } from '@/types/api';
 
 /** Renders a component inside the providers it needs, with retries disabled. */
 export function renderWithProviders(ui: ReactElement, options?: RenderOptions) {
@@ -93,6 +93,23 @@ export function withText(message: Message, text: string): Message {
     ...message,
     parts: [{ id: `${message.id}-part`, type: 'TEXT', position: 0, text, metadata: null, attachment: null }],
   };
+}
+
+export const guestStatus: GuestStatus = {
+  enabled: true,
+  active: true,
+  limit: 10,
+  used: 3,
+  remaining: 7,
+  exhausted: false,
+  expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  modelId: 'local-echo',
+  modelName: 'Local echo',
+  maxConversations: 5,
+};
+
+export function makeGuestStatus(overrides: Partial<GuestStatus> = {}): GuestStatus {
+  return { ...guestStatus, ...overrides };
 }
 
 export function makeAttachment(overrides: Partial<Attachment> = {}): Attachment {

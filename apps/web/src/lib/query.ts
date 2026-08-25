@@ -27,6 +27,7 @@ export const queryClient = new QueryClient({
 
 export const queryKeys = {
   me: ['me'] as const,
+  guestStatus: ['guest-status'] as const,
   models: ['models'] as const,
   settings: ['settings'] as const,
   projects: ['projects'] as const,

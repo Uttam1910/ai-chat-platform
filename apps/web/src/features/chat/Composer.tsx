@@ -39,6 +39,10 @@ interface ComposerProps {
   onRemoveAttachment: (id: string) => void;
   accept: string;
   autoFocus?: boolean;
+  /** Guests get no attachments and no model picker — the server pins both. */
+  isGuest?: boolean;
+  /** Extra hint rendered beneath the composer (the guest allowance). */
+  footer?: React.ReactNode;
 }
 
 export function Composer({
@@ -57,6 +61,8 @@ export function Composer({
   onRemoveAttachment,
   accept,
   autoFocus,
+  isGuest = false,
+  footer,
 }: ComposerProps) {
   const [value, setValue] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -65,6 +71,10 @@ export function Composer({
   const dragCounter = useRef(0);
 
   const canSend = (value.trim().length > 0 || attachments.length > 0) && !disabled && !isStreaming;
+
+  // A guest cannot attach files, so the drop zone is inert for them too —
+  // an affordance that always fails is worse than no affordance.
+  const acceptsFiles = !isGuest;
 
   const resize = useCallback(() => {
     const element = textareaRef.current;
@@ -111,18 +121,20 @@ export function Composer({
 
   const onPaste = useCallback(
     (event: React.ClipboardEvent) => {
+      if (!acceptsFiles) return;
       const files = [...event.clipboardData.files];
       if (files.length > 0) {
         event.preventDefault();
         onAttach(files);
       }
     },
-    [onAttach],
+    [acceptsFiles, onAttach],
   );
 
   return (
     <div
       onDragEnter={(event) => {
+        if (!acceptsFiles) return;
         event.preventDefault();
         dragCounter.current += 1;
         if (event.dataTransfer.types.includes('Files')) setDragging(true);
@@ -135,6 +147,7 @@ export function Composer({
         if (dragCounter.current <= 0) setDragging(false);
       }}
       onDrop={(event) => {
+        if (!acceptsFiles) return;
         event.preventDefault();
         dragCounter.current = 0;
         setDragging(false);
@@ -216,6 +229,7 @@ export function Composer({
               }}
             />
 
+            {acceptsFiles ? (
             <Tooltip content="Attach files">
               <button
                 type="button"
@@ -231,14 +245,17 @@ export function Composer({
                 <span className="sr-only">Attach files</span>
               </button>
             </Tooltip>
+            ) : null}
 
-            <ModelSelector
-              models={models}
-              selectedId={selectedModelId}
-              onSelect={onSelectModel}
-              disabled={isStreaming}
-              compact
-            />
+            {isGuest ? null : (
+              <ModelSelector
+                models={models}
+                selectedId={selectedModelId}
+                onSelect={onSelectModel}
+                disabled={isStreaming}
+                compact
+              />
+            )}
 
             <div className="flex-1" />
 
@@ -284,11 +301,14 @@ export function Composer({
           </div>
         </div>
 
-        <p id="composer-hint" className="mt-2 text-center text-[11px] text-quaternary">
-          {sendOnEnter ? 'Enter to send · Shift+Enter for a new line' : '⌘/Ctrl+Enter to send'}
-          {' · '}
-          Responses can be inaccurate — check anything important.
-        </p>
+        <div className="mt-2 space-y-1 text-center">
+          {footer}
+          <p id="composer-hint" className="text-[11px] text-quaternary">
+            {sendOnEnter ? 'Enter to send · Shift+Enter for a new line' : '⌘/Ctrl+Enter to send'}
+            {' · '}
+            Responses can be inaccurate — check anything important.
+          </p>
+        </div>
       </div>
 
       {dragging ? (
