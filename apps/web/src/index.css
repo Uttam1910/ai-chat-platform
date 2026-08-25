@@ -1,0 +1,440 @@
+@import 'tailwindcss';
+
+/* ==========================================================================
+   Atlas design system
+   --------------------------------------------------------------------------
+   One accent, used sparingly. Hierarchy comes from typography, spacing and
+   two levels of surface — not from borders and shadows on everything.
+
+   Surfaces:  canvas (page) → surface (raised) → overlay (dialogs/menus)
+   Text:      primary → secondary → tertiary → quaternary
+   ========================================================================== */
+
+@theme {
+  --font-sans:
+    'Inter var', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono:
+    ui-monospace, 'SF Mono', SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  /* A short, deliberate radius scale. */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+
+  /* Shadows are low-contrast and used only for genuinely floating layers. */
+  --shadow-subtle: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  --shadow-raised: 0 1px 3px 0 rgb(0 0 0 / 0.06), 0 4px 12px -2px rgb(0 0 0 / 0.05);
+  --shadow-overlay: 0 4px 12px -2px rgb(0 0 0 / 0.08), 0 16px 40px -8px rgb(0 0 0 / 0.14);
+
+  --animate-fade-in: fade-in 160ms ease-out;
+  --animate-slide-up: slide-up 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-caret: caret 1s steps(2) infinite;
+}
+
+@layer theme {
+  :root {
+    /* Light — a warm off-white rather than pure white, which is easier to read
+       against for long sessions. */
+    --canvas: 0 0% 99%;
+    --sidebar: 40 6% 96.5%;
+    --surface: 0 0% 100%;
+    --surface-hover: 40 5% 96%;
+    --surface-active: 40 5% 93%;
+    --overlay: 0 0% 100%;
+
+    --text-primary: 240 6% 10%;
+    --text-secondary: 240 4% 34%;
+    --text-tertiary: 240 4% 52%;
+    --text-quaternary: 240 4% 66%;
+
+    --border: 40 5% 90%;
+    --border-strong: 40 5% 83%;
+
+    --accent: 245 58% 51%;
+    --accent-hover: 245 58% 45%;
+    --accent-soft: 245 70% 96%;
+    --accent-text: 0 0% 100%;
+
+    --solid: 240 6% 10%;
+    --solid-hover: 240 6% 20%;
+    --solid-text: 0 0% 100%;
+
+    --danger: 0 65% 48%;
+    --danger-soft: 0 78% 97%;
+    --success: 152 55% 36%;
+    --warning: 32 85% 44%;
+
+    --ring: 245 58% 51%;
+    --code-bg: 40 6% 96.5%;
+  }
+
+  .dark {
+    /* Dark — near-black rather than navy, so the accent stays the only colour. */
+    --canvas: 240 6% 7%;
+    --sidebar: 240 6% 9%;
+    --surface: 240 5% 11%;
+    --surface-hover: 240 5% 15%;
+    --surface-active: 240 5% 18%;
+    --overlay: 240 5% 12.5%;
+
+    --text-primary: 240 8% 93%;
+    --text-secondary: 240 5% 71%;
+    --text-tertiary: 240 4% 55%;
+    --text-quaternary: 240 4% 42%;
+
+    --border: 240 5% 18%;
+    --border-strong: 240 5% 26%;
+
+    --accent: 245 80% 70%;
+    --accent-hover: 245 80% 76%;
+    --accent-soft: 245 40% 18%;
+    --accent-text: 240 10% 8%;
+
+    --solid: 240 8% 93%;
+    --solid-hover: 0 0% 100%;
+    --solid-text: 240 6% 9%;
+
+    --danger: 0 72% 65%;
+    --danger-soft: 0 40% 17%;
+    --success: 152 45% 55%;
+    --warning: 32 80% 60%;
+
+    --ring: 245 80% 70%;
+    --code-bg: 240 5% 9%;
+  }
+}
+
+@theme inline {
+  --color-canvas: hsl(var(--canvas));
+  --color-sidebar: hsl(var(--sidebar));
+  --color-surface: hsl(var(--surface));
+  --color-surface-hover: hsl(var(--surface-hover));
+  --color-surface-active: hsl(var(--surface-active));
+  --color-overlay: hsl(var(--overlay));
+
+  --color-primary: hsl(var(--text-primary));
+  --color-secondary: hsl(var(--text-secondary));
+  --color-tertiary: hsl(var(--text-tertiary));
+  --color-quaternary: hsl(var(--text-quaternary));
+
+  --color-line: hsl(var(--border));
+  --color-line-strong: hsl(var(--border-strong));
+
+  --color-accent: hsl(var(--accent));
+  --color-accent-hover: hsl(var(--accent-hover));
+  --color-accent-soft: hsl(var(--accent-soft));
+  --color-accent-text: hsl(var(--accent-text));
+
+  --color-solid: hsl(var(--solid));
+  --color-solid-hover: hsl(var(--solid-hover));
+  --color-solid-text: hsl(var(--solid-text));
+
+  --color-danger: hsl(var(--danger));
+  --color-danger-soft: hsl(var(--danger-soft));
+  --color-success: hsl(var(--success));
+  --color-warning: hsl(var(--warning));
+  --color-ring: hsl(var(--ring));
+  --color-code-bg: hsl(var(--code-bg));
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes caret {
+  50% { opacity: 0; }
+}
+
+@layer base {
+  * {
+    border-color: hsl(var(--border));
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    /* Prevents the iOS viewport from scrolling behind a focused composer. */
+    height: 100%;
+  }
+
+  body {
+    background-color: hsl(var(--canvas));
+    color: hsl(var(--text-primary));
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* A single, consistent focus treatment. Never removed — only restyled. */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+    border-radius: var(--radius-xs);
+  }
+
+  ::selection {
+    background-color: hsl(var(--accent) / 0.22);
+  }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--border-strong));
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: hsl(var(--text-quaternary)); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+/* Screen-reader-only text that becomes visible when focused (skip links). */
+@utility sr-focusable {
+  &:not(:focus):not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
+
+/* ==========================================================================
+   Syntax highlighting
+   --------------------------------------------------------------------------
+   Written against the design tokens rather than importing a highlight.js
+   theme, so code follows the app's light/dark switch and stays within the same
+   restrained palette instead of introducing a second one.
+   ========================================================================== */
+
+@layer components {
+  .hljs-comment,
+  .hljs-quote {
+    color: hsl(var(--text-quaternary));
+    font-style: italic;
+  }
+
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-literal,
+  .hljs-doctag,
+  .hljs-name {
+    color: hsl(280 55% 45%);
+  }
+
+  .hljs-string,
+  .hljs-regexp,
+  .hljs-addition,
+  .hljs-attribute,
+  .hljs-meta .hljs-string {
+    color: hsl(152 50% 34%);
+  }
+
+  .hljs-number,
+  .hljs-symbol,
+  .hljs-bullet,
+  .hljs-link,
+  .hljs-selector-attr,
+  .hljs-selector-pseudo {
+    color: hsl(24 75% 42%);
+  }
+
+  .hljs-title,
+  .hljs-section,
+  .hljs-title.class_,
+  .hljs-title.function_ {
+    color: hsl(215 70% 45%);
+  }
+
+  .hljs-variable,
+  .hljs-template-variable,
+  .hljs-type,
+  .hljs-selector-class,
+  .hljs-selector-id,
+  .hljs-attr,
+  .hljs-property {
+    color: hsl(198 65% 38%);
+  }
+
+  .hljs-built_in,
+  .hljs-class .hljs-title {
+    color: hsl(38 70% 40%);
+  }
+
+  .hljs-deletion { color: hsl(var(--danger)); }
+  .hljs-emphasis { font-style: italic; }
+  .hljs-strong { font-weight: 600; }
+
+  .dark .hljs-comment,
+  .dark .hljs-quote { color: hsl(var(--text-quaternary)); }
+
+  .dark .hljs-keyword,
+  .dark .hljs-selector-tag,
+  .dark .hljs-literal,
+  .dark .hljs-doctag,
+  .dark .hljs-name { color: hsl(285 70% 76%); }
+
+  .dark .hljs-string,
+  .dark .hljs-regexp,
+  .dark .hljs-addition,
+  .dark .hljs-attribute,
+  .dark .hljs-meta .hljs-string { color: hsl(150 50% 65%); }
+
+  .dark .hljs-number,
+  .dark .hljs-symbol,
+  .dark .hljs-bullet,
+  .dark .hljs-link,
+  .dark .hljs-selector-attr,
+  .dark .hljs-selector-pseudo { color: hsl(28 85% 68%); }
+
+  .dark .hljs-title,
+  .dark .hljs-section,
+  .dark .hljs-title.class_,
+  .dark .hljs-title.function_ { color: hsl(212 85% 74%); }
+
+  .dark .hljs-variable,
+  .dark .hljs-template-variable,
+  .dark .hljs-type,
+  .dark .hljs-selector-class,
+  .dark .hljs-selector-id,
+  .dark .hljs-attr,
+  .dark .hljs-property { color: hsl(195 70% 68%); }
+
+  .dark .hljs-built_in,
+  .dark .hljs-class .hljs-title { color: hsl(40 80% 68%); }
+}
+
+/* --------------------------------------------------------------------------
+   Prose — assistant message body
+   Tuned for reading a long answer: generous line height, restrained headings,
+   and tables that scroll rather than breaking the layout.
+   -------------------------------------------------------------------------- */
+@layer components {
+  .prose-atlas {
+    font-size: 15px;
+    line-height: 1.72;
+    color: hsl(var(--text-primary));
+    overflow-wrap: break-word;
+  }
+
+  .prose-atlas > * + * { margin-top: 1rem; }
+  .prose-atlas > :first-child { margin-top: 0; }
+  .prose-atlas > :last-child { margin-bottom: 0; }
+
+  .prose-atlas h1,
+  .prose-atlas h2,
+  .prose-atlas h3,
+  .prose-atlas h4 {
+    font-weight: 600;
+    letter-spacing: -0.011em;
+    line-height: 1.35;
+    color: hsl(var(--text-primary));
+  }
+  .prose-atlas h1 { font-size: 1.4em; margin-top: 1.9rem; }
+  .prose-atlas h2 { font-size: 1.22em; margin-top: 1.75rem; }
+  .prose-atlas h3 { font-size: 1.08em; margin-top: 1.5rem; }
+  .prose-atlas h4 { font-size: 1em; margin-top: 1.35rem; }
+
+  .prose-atlas ul,
+  .prose-atlas ol { padding-left: 1.4em; }
+  .prose-atlas ul { list-style: disc; }
+  .prose-atlas ol { list-style: decimal; }
+  .prose-atlas li::marker { color: hsl(var(--text-quaternary)); }
+  .prose-atlas li + li { margin-top: 0.35rem; }
+  .prose-atlas li > ul,
+  .prose-atlas li > ol { margin-top: 0.35rem; }
+
+  .prose-atlas a {
+    color: hsl(var(--accent));
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    text-decoration-thickness: 1px;
+    text-decoration-color: hsl(var(--accent) / 0.35);
+  }
+  .prose-atlas a:hover { text-decoration-color: hsl(var(--accent)); }
+
+  .prose-atlas blockquote {
+    border-left: 2px solid hsl(var(--border-strong));
+    padding-left: 1rem;
+    color: hsl(var(--text-secondary));
+  }
+
+  .prose-atlas hr {
+    border: 0;
+    border-top: 1px solid hsl(var(--border));
+    margin: 1.75rem 0;
+  }
+
+  .prose-atlas :not(pre) > code {
+    font-family: var(--font-mono);
+    font-size: 0.855em;
+    background-color: hsl(var(--code-bg));
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--radius-xs);
+    padding: 0.12em 0.36em;
+    white-space: break-spaces;
+  }
+
+  .prose-atlas table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9em;
+  }
+  .prose-atlas th,
+  .prose-atlas td {
+    border: 1px solid hsl(var(--border));
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    vertical-align: top;
+  }
+  .prose-atlas th {
+    background-color: hsl(var(--surface-hover));
+    font-weight: 600;
+    font-size: 0.94em;
+  }
+
+  .prose-atlas img {
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--radius-md);
+  }
+
+  /* Highlighted search matches inside snippets. */
+  mark {
+    background-color: hsl(var(--accent) / 0.2);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+}
+
+@keyframes slide-in {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}

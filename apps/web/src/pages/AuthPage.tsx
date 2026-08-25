@@ -1,0 +1,360 @@
+import { useState } from 'react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Button } from '@/components/ui/Button';
+import { TextInput } from '@/components/ui/Field';
+import { toast } from '@/components/ui/toast-store';
+import { ApiError, errorMessage } from '@/lib/api';
+import { authApi } from '@/features/auth/auth.api';
+import { useAuth, useLogin, useRegister } from '@/features/auth/useAuth';
+
+/**
+ * Sign in, sign up and password reset.
+ *
+ * One shell, three modes. Server-side field errors are mapped back onto the
+ * inputs that produced them rather than being flattened into a toast, so the
+ * user can see which field to fix.
+ */
+
+function AuthShell({
+  title,
+  subtitle,
+  children,
+  footer,
+}: {
+  title: string;
+  subtitle: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}) {
+  return (
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-4 py-10">
+      <div className="w-full max-w-[22rem]">
+        <div className="mb-8 flex flex-col items-center text-center">
+          <span
+            className="mb-4 flex size-9 items-center justify-center rounded-xl bg-solid text-solid-text"
+            aria-hidden
+          >
+            <span className="text-[14px] font-bold">A</span>
+          </span>
+          <h1 className="text-[20px] font-semibold tracking-tight text-primary">{title}</h1>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-tertiary">{subtitle}</p>
+        </div>
+
+        {children}
+
+        {footer ? <div className="mt-6 text-center text-[13px] text-tertiary">{footer}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+export function LoginPage() {
+  const { isAuthenticated, isLoading } = useAuth();
+  const login = useLogin();
+  const navigate = useNavigate();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  if (isLoading) return null;
+  if (isAuthenticated) return <Navigate to="/" replace />;
+
+  const fieldErrors = login.error instanceof ApiError ? login.error.fieldErrors() : {};
+
+  return (
+    <AuthShell
+      title="Welcome back"
+      subtitle="Sign in to continue your conversations."
+      footer={
+        <>
+          Don&apos;t have an account?{' '}
+          <Link to="/register" className="font-medium text-accent hover:underline">
+            Create one
+          </Link>
+        </>
+      }
+    >
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          setFormError(null);
+          login.mutate(
+            { email, password },
+            {
+              onSuccess: () => navigate('/', { replace: true }),
+              onError: (error) => {
+                // A credential failure is not a field error — it belongs above
+                // the form, not under one input.
+                if (error instanceof ApiError && error.code === 'UNAUTHORIZED') {
+                  setFormError(error.message);
+                } else {
+                  setFormError(errorMessage(error));
+                }
+              },
+            },
+          );
+        }}
+        className="space-y-3.5"
+      >
+        {formError ? (
+          <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5 text-[12.5px] text-primary">
+            {formError}
+          </div>
+        ) : null}
+
+        <TextInput
+          label="Email"
+          type="email"
+          autoComplete="email"
+          required
+          autoFocus
+          value={email}
+          error={fieldErrors.email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+        <TextInput
+          label="Password"
+          type="password"
+          autoComplete="current-password"
+          required
+          value={password}
+          error={fieldErrors.password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+
+        <div className="flex justify-end">
+          <Link to="/forgot-password" className="text-[12.5px] text-tertiary hover:text-accent hover:underline">
+            Forgot password?
+          </Link>
+        </div>
+
+        <Button type="submit" variant="primary" size="lg" className="w-full" loading={login.isPending}>
+          Sign in
+        </Button>
+      </form>
+    </AuthShell>
+  );
+}
+
+export function RegisterPage() {
+  const { isAuthenticated, isLoading } = useAuth();
+  const register = useRegister();
+  const navigate = useNavigate();
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  if (isLoading) return null;
+  if (isAuthenticated) return <Navigate to="/" replace />;
+
+  const fieldErrors = register.error instanceof ApiError ? register.error.fieldErrors() : {};
+
+  return (
+    <AuthShell
+      title="Create your account"
+      subtitle="A workspace for thinking with AI."
+      footer={
+        <>
+          Already have an account?{' '}
+          <Link to="/login" className="font-medium text-accent hover:underline">
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          setFormError(null);
+          register.mutate(
+            { name, email, password },
+            {
+              onSuccess: () => navigate('/', { replace: true }),
+              onError: (error) => {
+                if (error instanceof ApiError && error.code === 'CONFLICT') setFormError(error.message);
+                else if (!(error instanceof ApiError && error.code === 'VALIDATION_ERROR')) {
+                  setFormError(errorMessage(error));
+                }
+              },
+            },
+          );
+        }}
+        className="space-y-3.5"
+      >
+        {formError ? (
+          <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5 text-[12.5px] text-primary">
+            {formError}
+          </div>
+        ) : null}
+
+        <TextInput
+          label="Name"
+          autoComplete="name"
+          required
+          autoFocus
+          value={name}
+          error={fieldErrors.name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <TextInput
+          label="Email"
+          type="email"
+          autoComplete="email"
+          required
+          value={email}
+          error={fieldErrors.email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+        <TextInput
+          label="Password"
+          type="password"
+          autoComplete="new-password"
+          required
+          hint="At least 12 characters."
+          value={password}
+          error={fieldErrors.password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+
+        <Button type="submit" variant="primary" size="lg" className="w-full" loading={register.isPending}>
+          Create account
+        </Button>
+      </form>
+    </AuthShell>
+  );
+}
+
+export function ForgotPasswordPage() {
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState<{ message: string; resetUrl?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <AuthShell
+      title="Reset your password"
+      subtitle="We'll send a link to your email address."
+      footer={
+        <Link to="/login" className="font-medium text-accent hover:underline">
+          Back to sign in
+        </Link>
+      }
+    >
+      {sent ? (
+        <div className="space-y-3">
+          <div className="rounded-lg border border-line bg-surface px-3.5 py-3 text-[13px] leading-relaxed text-secondary">
+            {sent.message}
+          </div>
+          {sent.resetUrl ? (
+            <div className="rounded-lg border border-warning/35 bg-warning/8 px-3.5 py-3">
+              <p className="text-[12px] font-medium text-primary">Development mode</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-tertiary">
+                No mail transport is configured, so the link is shown here instead of being sent.
+              </p>
+              <a
+                href={sent.resetUrl}
+                className="mt-2 block break-all text-[12px] font-medium text-accent hover:underline"
+              >
+                {sent.resetUrl}
+              </a>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <form
+          noValidate
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setBusy(true);
+            try {
+              setSent(await authApi.requestPasswordReset(email));
+            } catch (error) {
+              toast.error('Could not send reset link', errorMessage(error));
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="space-y-3.5"
+        >
+          <TextInput
+            label="Email"
+            type="email"
+            autoComplete="email"
+            required
+            autoFocus
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+          <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy}>
+            Send reset link
+          </Button>
+        </form>
+      )}
+    </AuthShell>
+  );
+}
+
+export function ResetPasswordPage() {
+  const [params] = useSearchParams();
+  const token = params.get('token') ?? '';
+  const navigate = useNavigate();
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+
+  if (!token) {
+    return (
+      <AuthShell
+        title="Invalid reset link"
+        subtitle="This link is missing its token. Request a new one."
+        footer={
+          <Link to="/forgot-password" className="font-medium text-accent hover:underline">
+            Request a new link
+          </Link>
+        }
+      >
+        <span />
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell title="Choose a new password" subtitle="You'll be signed out on other devices.">
+      <form
+        noValidate
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setBusy(true);
+          setError(undefined);
+          try {
+            await authApi.resetPassword(token, password);
+            toast.success('Password updated', 'You can now sign in.');
+            navigate('/login', { replace: true });
+          } catch (caught) {
+            setError(caught instanceof ApiError ? caught.message : errorMessage(caught));
+          } finally {
+            setBusy(false);
+          }
+        }}
+        className="space-y-3.5"
+      >
+        <TextInput
+          label="New password"
+          type="password"
+          autoComplete="new-password"
+          required
+          autoFocus
+          hint="At least 12 characters."
+          error={error}
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+        <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy}>
+          Update password
+        </Button>
+      </form>
+    </AuthShell>
+  );
+}

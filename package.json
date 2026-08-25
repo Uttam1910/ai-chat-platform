@@ -1,0 +1,47 @@
+{
+  "name": "atlas-chat",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Atlas — a production-grade AI chat workspace.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "workspaces": [
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "npm run dev -w @atlas/server",
+    "dev:web": "npm run dev -w @atlas/web",
+    "build": "npm run build -w @atlas/server && npm run build -w @atlas/web",
+    "start": "npm run start -w @atlas/server",
+    "test": "npm run test -w @atlas/server && npm run test -w @atlas/web",
+    "test:server": "npm run test -w @atlas/server",
+    "test:web": "npm run test -w @atlas/web",
+    "typecheck": "npm run typecheck -w @atlas/server && npm run typecheck -w @atlas/web",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write \"apps/**/src/**/*.{ts,tsx,css}\"",
+    "db:generate": "npm run db:generate -w @atlas/server",
+    "db:migrate": "npm run db:migrate -w @atlas/server",
+    "db:deploy": "npm run db:deploy -w @atlas/server",
+    "db:reset": "npm run db:reset -w @atlas/server",
+    "db:seed": "npm run db:seed -w @atlas/server",
+    "db:studio": "npm run db:studio -w @atlas/server",
+    "setup": "npm install && npm run db:generate && npm run db:migrate && npm run db:seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "concurrently": "^9.1.0",
+    "dotenv-cli": "^11.0.0",
+    "eslint": "^9.17.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "eslint-plugin-react-refresh": "^0.4.16",
+    "globals": "^15.14.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.1"
+  }
+}
